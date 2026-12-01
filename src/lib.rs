@@ -1,6 +1,8 @@
 use core::fmt::{Display, Formatter, Result};
 use std::collections::{btree_map::Entry, BTreeMap};
 
+use num::integer::{div_ceil, div_floor};
+
 pub trait GeneralUnionFind {
     type Value;
 
@@ -53,17 +55,18 @@ impl GeneralUnionFind for UnionFind {
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub struct LinearCombination {
+pub struct Multiset {
     coeffs: BTreeMap<Id, i64>,
 }
 
-impl LinearCombination {
+impl Multiset {
     pub fn new<I>(coeffs: I) -> Self
     where
-        I: Iterator<Item = (i64, Id)>,
+        I: IntoIterator<Item = (i64, Id)>,
     {
         Self {
             coeffs: coeffs
+                .into_iter()
                 .map(|(coeff, id)| {
                     assert_ne!(coeff, 0);
                     (id, coeff)
@@ -76,7 +79,7 @@ impl LinearCombination {
         self.coeffs.get(&idx).cloned().unwrap_or(0)
     }
 
-    pub fn coeff_sub(&mut self, a: i64, other: &LinearCombination, b: i64) {
+    pub fn coeff_sub(&mut self, a: i64, other: &Multiset, b: i64) {
         for (id, coeff) in &other.coeffs {
             let entry = self.coeffs.entry(*id);
             let occupied = match entry {
@@ -101,7 +104,7 @@ impl LinearCombination {
     }
 }
 
-impl Display for LinearCombination {
+impl Display for Multiset {
     fn fmt(&self, f: &mut Formatter<'_>) -> Result {
         let mut first = true;
         for (idx, coeff) in &self.coeffs {
@@ -115,21 +118,12 @@ impl Display for LinearCombination {
     }
 }
 
-fn gcd(mut a: i64, mut b: i64) -> i64 {
-    while b != 0 {
-        let t = b;
-        b = a % b;
-        a = t;
-    }
-    a.abs()
-}
-
 #[derive(Debug, Default)]
-pub struct LinearSolver {
-    rows_by_pivot: BTreeMap<usize, LinearCombination>,
+pub struct MultisetSolver {
+    rows_by_pivot: BTreeMap<usize, Multiset>,
 }
 
-impl Display for LinearSolver {
+impl Display for MultisetSolver {
     fn fmt(&self, f: &mut Formatter<'_>) -> Result {
         for (_, row) in &self.rows_by_pivot {
             write!(f, "{}\n", row)?;
@@ -138,25 +132,24 @@ impl Display for LinearSolver {
     }
 }
 
-impl GeneralUnionFind for LinearSolver {
-    type Value = LinearCombination;
+impl GeneralUnionFind for MultisetSolver {
+    type Value = Multiset;
 
-    fn canon(&mut self, mut value: LinearCombination) -> LinearCombination {
-        let mut acc_mul = 1;
+    fn canon(&mut self, mut value: Multiset) -> Multiset {
         for (pivot, row) in &self.rows_by_pivot {
             let coeff = value.coeff(*pivot);
-            if coeff != 0 {
-                let pivot_coeff = row.coeff(*pivot);
-                let gcd = gcd(coeff, pivot_coeff);
-                value.coeff_sub(pivot_coeff / gcd, row, coeff / gcd);
-                acc_mul *= pivot_coeff / gcd;
-            }
+            let pivot_coeff = row.coeff(*pivot);
+            let factor = if pivot_coeff > 0 {
+                div_floor(coeff, pivot_coeff)
+            } else {
+                div_ceil(coeff, pivot_coeff)
+            };
+            value.coeff_sub(1, row, factor);
         }
-        value.div(acc_mul);
         value
     }
 
-    fn solve(&mut self, a: LinearCombination, b: LinearCombination) {
+    fn solve(&mut self, a: Multiset, b: Multiset) {
         let mut eq = a.clone();
         eq.coeff_sub(1, &b, 1);
         eq = self.canon(eq);
@@ -190,43 +183,20 @@ mod tests {
     }
 
     #[test]
-    fn gcd1() {
-        assert_eq!(gcd(6, 2), 2);
-        assert_eq!(gcd(6, 4), 2);
-        assert_eq!(gcd(8, 12), 4);
-        assert_eq!(gcd(6, 12), 6);
-        assert_eq!(gcd(6, 15), 3);
-        assert_eq!(gcd(7, 22), 1);
-        assert_eq!(gcd(-7, 22), 1);
-        assert_eq!(gcd(22, -7), 1);
-        assert_eq!(gcd(7, -22), 1);
-        assert_eq!(gcd(-22, -7), 1);
-        assert_eq!(gcd(-7, -22), 1);
-        assert_eq!(gcd(-22, 7), 1);
-        assert_eq!(gcd(6, -15), 3);
-        assert_eq!(gcd(-6, -15), 3);
-        assert_eq!(gcd(-6, 15), 3);
-        assert_eq!(gcd(-15, 6), 3);
-        assert_eq!(gcd(-15, -6), 3);
-        assert_eq!(gcd(15, -6), 3);
-        assert_eq!(gcd(15, 0), 15);
-    }
-
-    #[test]
     fn lin1() {
-        let mut eq1 = LinearCombination::new([(3, 0), (7, 1), (4, 2)].into_iter());
-        let eq2 = LinearCombination::new([(5, 1), (4, 2), (2, 3)].into_iter());
-        let eq3 = LinearCombination::new([(3, 0), (2, 1), (-2, 3)].into_iter());
+        let mut eq1 = Multiset::new([(3, 0), (7, 1), (4, 2)]);
+        let eq2 = Multiset::new([(5, 1), (4, 2), (2, 3)]);
+        let eq3 = Multiset::new([(3, 0), (2, 1), (-2, 3)]);
         eq1.coeff_sub(1, &eq2, 1);
         assert_eq!(eq1, eq3);
     }
 
     #[test]
     fn lin2() {
-        let mut solver = LinearSolver::default();
-        let eq1 = LinearCombination::new([(1, 0), (1, 1)].into_iter());
+        let mut solver = MultisetSolver::default();
+        let eq1 = Multiset::new([(1, 0), (1, 1)]);
         assert_eq!(eq1, solver.canon(eq1.clone()));
-        let eq2 = LinearCombination::new([(1, 1), (1, 2)].into_iter());
+        let eq2 = Multiset::new([(1, 1), (1, 2)]);
         solver.solve(eq1.clone(), eq2.clone());
         let eq3 = solver.canon(eq1);
         let eq4 = solver.canon(eq2);
@@ -235,45 +205,50 @@ mod tests {
 
     #[test]
     fn lin3() {
-        let mut solver = LinearSolver::default();
-        solver.solve(
-            LinearCombination::new([(1, 1)].into_iter()),
-            LinearCombination::new([(1, 2)].into_iter()),
-        );
-        solver.solve(
-            LinearCombination::new([(1, 2)].into_iter()),
-            LinearCombination::new([(1, 3)].into_iter()),
-        );
-        solver.solve(
-            LinearCombination::new([(1, 2)].into_iter()),
-            LinearCombination::new([(1, 1)].into_iter()),
-        );
-        solver.solve(
-            LinearCombination::new([(1, 3)].into_iter()),
-            LinearCombination::new([(1, 1)].into_iter()),
-        );
-        solver.solve(
-            LinearCombination::new([(1, 4)].into_iter()),
-            LinearCombination::new([(1, 5)].into_iter()),
-        );
+        let mut solver = MultisetSolver::default();
+        solver.solve(Multiset::new([(1, 1)]), Multiset::new([(1, 2)]));
+        solver.solve(Multiset::new([(1, 2)]), Multiset::new([(1, 3)]));
+        solver.solve(Multiset::new([(1, 2)]), Multiset::new([(1, 1)]));
+        solver.solve(Multiset::new([(1, 3)]), Multiset::new([(1, 1)]));
+        solver.solve(Multiset::new([(1, 4)]), Multiset::new([(1, 5)]));
         assert_eq!(
-            solver.canon(LinearCombination::new([(1, 1), (3, 3), (5, 5)].into_iter())),
-            LinearCombination::new([(4, 3), (5, 5)].into_iter())
+            solver.canon(Multiset::new([(1, 1), (3, 3), (5, 5)])),
+            Multiset::new([(4, 3), (5, 5)])
         );
     }
 
     #[test]
     fn lin4() {
-        let mut solver = LinearSolver::default();
-        let eq1 = LinearCombination::new([(2, 0), (2, 1)].into_iter());
+        let mut solver = MultisetSolver::default();
+        let eq1 = Multiset::new([(2, 0), (2, 1)]);
         assert_eq!(eq1, solver.canon(eq1.clone()));
-        let eq2 = LinearCombination::new([(-4, 1), (6, 2)].into_iter());
+        let eq2 = Multiset::new([(-4, 1), (6, 2)]);
         solver.solve(eq1.clone(), eq2.clone());
         let eq3 = solver.canon(eq1);
         let eq4 = solver.canon(eq2);
         assert_eq!(eq3, eq4);
-        let eq5 = LinearCombination::new([(1, 0), (1, 1)].into_iter());
+        let eq5 = Multiset::new([(1, 0), (1, 1)]);
+        let eq6 = solver.canon(eq5.clone());
+        assert_eq!(eq5, eq6);
+        let eq7 = Multiset::new([(3, 0), (1, 1)]);
+        let eq8 = solver.canon(eq7.clone());
+        assert_eq!(eq8, Multiset::new([(1, 0), (-5, 1), (6, 2)]));
+        let eq9 = Multiset::new([(-3, 0), (1, 1)]);
+        let eq10 = solver.canon(eq9);
+        assert_eq!(eq10, Multiset::new([(1, 0), (13, 1), (-12, 2)]));
+    }
+
+    #[test]
+    fn lin5() {
+        let mut solver = MultisetSolver::default();
+        let eq1 = Multiset::new([(3, 0), (4, 1)]);
+        let eq2 = Multiset::new([(5, 0), (1, 1)]);
+        solver.solve(eq1, eq2);
+        let eq3 = Multiset::new([(1, 0)]);
+        let eq4 = solver.canon(eq3.clone());
+        assert_eq!(eq3, eq4);
+        let eq5 = Multiset::new([(3, 0)]);
         let eq6 = solver.canon(eq5);
-        assert_eq!(eq6, LinearCombination::new([(-2, 1), (3, 2)].into_iter()));
+        assert_eq!(eq6, Multiset::new([(1, 0), (3, 1)]));
     }
 }
