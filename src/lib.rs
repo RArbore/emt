@@ -212,7 +212,7 @@ mod tests {
         solver.solve(Multiset::new([(1, 3)]), Multiset::new([(1, 1)]));
         solver.solve(Multiset::new([(1, 4)]), Multiset::new([(1, 5)]));
         assert_eq!(
-            solver.canon(Multiset::new([(1, 1), (3, 3), (5, 5)])),
+            solver.canon(Multiset::new([(1, 1), (3, 3), (5, 4)])),
             Multiset::new([(4, 3), (5, 5)])
         );
     }
