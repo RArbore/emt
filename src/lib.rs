@@ -92,6 +92,13 @@ impl LinearCombination {
             }
         }
     }
+
+    pub fn div(&mut self, factor: i64) {
+        for (_, coeff) in self.coeffs.iter_mut() {
+            assert_eq!(*coeff % factor, 0);
+            *coeff /= factor;
+        }
+    }
 }
 
 impl Display for LinearCombination {
@@ -135,14 +142,17 @@ impl GeneralUnionFind for LinearSolver {
     type Value = LinearCombination;
 
     fn canon(&mut self, mut value: LinearCombination) -> LinearCombination {
+        let mut acc_mul = 1;
         for (pivot, row) in &self.rows_by_pivot {
             let coeff = value.coeff(*pivot);
             if coeff != 0 {
                 let pivot_coeff = row.coeff(*pivot);
                 let gcd = gcd(coeff, pivot_coeff);
                 value.coeff_sub(pivot_coeff / gcd, row, coeff / gcd);
+                acc_mul *= pivot_coeff / gcd;
             }
         }
+        value.div(acc_mul);
         value
     }
 
@@ -250,5 +260,20 @@ mod tests {
             solver.canon(LinearCombination::new([(1, 1), (3, 3), (5, 5)].into_iter())),
             LinearCombination::new([(4, 3), (5, 5)].into_iter())
         );
+    }
+
+    #[test]
+    fn lin4() {
+        let mut solver = LinearSolver::default();
+        let eq1 = LinearCombination::new([(2, 0), (2, 1)].into_iter());
+        assert_eq!(eq1, solver.canon(eq1.clone()));
+        let eq2 = LinearCombination::new([(-4, 1), (6, 2)].into_iter());
+        solver.solve(eq1.clone(), eq2.clone());
+        let eq3 = solver.canon(eq1);
+        let eq4 = solver.canon(eq2);
+        assert_eq!(eq3, eq4);
+        let eq5 = LinearCombination::new([(1, 0), (1, 1)].into_iter());
+        let eq6 = solver.canon(eq5);
+        assert_eq!(eq6, LinearCombination::new([(-2, 1), (3, 2)].into_iter()));
     }
 }
