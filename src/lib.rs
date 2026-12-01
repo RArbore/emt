@@ -109,17 +109,12 @@ impl Display for LinearCombination {
 }
 
 fn gcd(mut a: i64, mut b: i64) -> i64 {
-    let flip = (a >= 0) ^ (b >= 0);
     while b != 0 {
         let t = b;
         b = a % b;
         a = t;
     }
-    if flip {
-        -a.abs()
-    } else {
-        a.abs()
-    }
+    a.abs()
 }
 
 #[derive(Debug, Default)]
@@ -155,16 +150,10 @@ impl GeneralUnionFind for LinearSolver {
         let mut eq = a.clone();
         eq.coeff_sub(1, &b, 1);
         eq = self.canon(eq);
-        let mut pivot = None;
-        for idx in 0..a.coeffs.len() {
-            if let Some(coeff) = a.coeffs.get(&idx) {
-                assert_ne!(*coeff, 0);
-                pivot = Some(idx);
-                break;
-            }
-        }
-        if let Some(pivot) = pivot {
-            self.rows_by_pivot.insert(pivot, eq.clone());
+        for (idx, coeff) in &eq.coeffs {
+            assert_ne!(*coeff, 0);
+            self.rows_by_pivot.insert(*idx, eq.clone());
+            return;
         }
     }
 }
@@ -198,18 +187,18 @@ mod tests {
         assert_eq!(gcd(6, 12), 6);
         assert_eq!(gcd(6, 15), 3);
         assert_eq!(gcd(7, 22), 1);
-        assert_eq!(gcd(-7, 22), -1);
-        assert_eq!(gcd(22, -7), -1);
-        assert_eq!(gcd(7, -22), -1);
+        assert_eq!(gcd(-7, 22), 1);
+        assert_eq!(gcd(22, -7), 1);
+        assert_eq!(gcd(7, -22), 1);
         assert_eq!(gcd(-22, -7), 1);
         assert_eq!(gcd(-7, -22), 1);
-        assert_eq!(gcd(-22, 7), -1);
-        assert_eq!(gcd(6, -15), -3);
+        assert_eq!(gcd(-22, 7), 1);
+        assert_eq!(gcd(6, -15), 3);
         assert_eq!(gcd(-6, -15), 3);
-        assert_eq!(gcd(-6, 15), -3);
-        assert_eq!(gcd(-15, 6), -3);
+        assert_eq!(gcd(-6, 15), 3);
+        assert_eq!(gcd(-15, 6), 3);
         assert_eq!(gcd(-15, -6), 3);
-        assert_eq!(gcd(15, -6), -3);
+        assert_eq!(gcd(15, -6), 3);
         assert_eq!(gcd(15, 0), 15);
     }
 
@@ -232,5 +221,34 @@ mod tests {
         let eq3 = solver.canon(eq1);
         let eq4 = solver.canon(eq2);
         assert_eq!(eq3, eq4);
+    }
+
+    #[test]
+    fn lin3() {
+        let mut solver = LinearSolver::default();
+        solver.solve(
+            LinearCombination::new([(1, 1)].into_iter()),
+            LinearCombination::new([(1, 2)].into_iter()),
+        );
+        solver.solve(
+            LinearCombination::new([(1, 2)].into_iter()),
+            LinearCombination::new([(1, 3)].into_iter()),
+        );
+        solver.solve(
+            LinearCombination::new([(1, 2)].into_iter()),
+            LinearCombination::new([(1, 1)].into_iter()),
+        );
+        solver.solve(
+            LinearCombination::new([(1, 3)].into_iter()),
+            LinearCombination::new([(1, 1)].into_iter()),
+        );
+        solver.solve(
+            LinearCombination::new([(1, 4)].into_iter()),
+            LinearCombination::new([(1, 5)].into_iter()),
+        );
+        assert_eq!(
+            solver.canon(LinearCombination::new([(1, 1), (3, 3), (5, 5)].into_iter())),
+            LinearCombination::new([(4, 3), (5, 5)].into_iter())
+        );
     }
 }
