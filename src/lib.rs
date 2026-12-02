@@ -54,6 +54,15 @@ impl GeneralUnionFind for UnionFind {
     }
 }
 
+fn gcd(mut a: i64, mut b: i64) -> i64 {
+    while b != 0 {
+        let t = b;
+        b = a % b;
+        a = t;
+    }
+    a.abs()
+}
+
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Multiset {
     coeffs: BTreeMap<Id, i64>,
@@ -101,6 +110,10 @@ impl Multiset {
             assert_eq!(*coeff % factor, 0);
             *coeff /= factor;
         }
+    }
+
+    pub fn normalize(&mut self) {
+        self.div(self.coeffs.values().cloned().reduce(gcd).unwrap_or(0));
     }
 }
 
@@ -153,10 +166,12 @@ impl GeneralUnionFind for MultisetSolver {
         let mut eq = a.clone();
         eq.coeff_sub(1, &b, 1);
         eq = self.canon(eq);
-        for (idx, coeff) in &eq.coeffs {
+        if let Some((idx, coeff)) = eq.coeffs.iter().next() {
             assert_ne!(*coeff, 0);
-            self.rows_by_pivot.insert(*idx, eq.clone());
-            return;
+            self.rows_by_pivot.insert(*idx, {
+                eq.normalize();
+                eq
+            });
         }
     }
 }
@@ -180,6 +195,29 @@ mod tests {
         for i in 0..5 {
             assert_ne!(uf.canon(2 * i + 1), uf.canon(2 * i + 2));
         }
+    }
+
+    #[test]
+    fn gcd1() {
+        assert_eq!(gcd(6, 2), 2);
+        assert_eq!(gcd(6, 4), 2);
+        assert_eq!(gcd(8, 12), 4);
+        assert_eq!(gcd(6, 12), 6);
+        assert_eq!(gcd(6, 15), 3);
+        assert_eq!(gcd(7, 22), 1);
+        assert_eq!(gcd(-7, 22), 1);
+        assert_eq!(gcd(22, -7), 1);
+        assert_eq!(gcd(7, -22), 1);
+        assert_eq!(gcd(-22, -7), 1);
+        assert_eq!(gcd(-7, -22), 1);
+        assert_eq!(gcd(-22, 7), 1);
+        assert_eq!(gcd(6, -15), 3);
+        assert_eq!(gcd(-6, -15), 3);
+        assert_eq!(gcd(-6, 15), 3);
+        assert_eq!(gcd(-15, 6), 3);
+        assert_eq!(gcd(-15, -6), 3);
+        assert_eq!(gcd(15, -6), 3);
+        assert_eq!(gcd(15, 0), 15);
     }
 
     #[test]
@@ -228,14 +266,14 @@ mod tests {
         let eq4 = solver.canon(eq2);
         assert_eq!(eq3, eq4);
         let eq5 = Multiset::new([(1, 0), (1, 1)]);
-        let eq6 = solver.canon(eq5.clone());
-        assert_eq!(eq5, eq6);
+        let eq6 = solver.canon(eq5);
+        assert_eq!(eq6, Multiset::new([(-2, 1), (3, 2)]));
         let eq7 = Multiset::new([(3, 0), (1, 1)]);
         let eq8 = solver.canon(eq7.clone());
-        assert_eq!(eq8, Multiset::new([(1, 0), (-5, 1), (6, 2)]));
+        assert_eq!(eq8, Multiset::new([(-8, 1), (9, 2)]));
         let eq9 = Multiset::new([(-3, 0), (1, 1)]);
         let eq10 = solver.canon(eq9);
-        assert_eq!(eq10, Multiset::new([(1, 0), (13, 1), (-12, 2)]));
+        assert_eq!(eq10, Multiset::new([(10, 1), (-9, 2)]));
     }
 
     #[test]
