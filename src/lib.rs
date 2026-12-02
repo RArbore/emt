@@ -1,5 +1,6 @@
 use core::fmt::{Display, Formatter, Result};
-use std::collections::{btree_map::Entry, BTreeMap};
+use core::mem::take;
+use std::collections::{BTreeMap, btree_map::Entry};
 
 use num::integer::{div_ceil, div_floor};
 
@@ -113,7 +114,33 @@ impl Multiset {
     }
 
     pub fn normalize(&mut self) {
-        self.div(self.coeffs.values().cloned().reduce(gcd).unwrap_or(0));
+        if let Some(gcd) = self.coeffs.values().cloned().reduce(gcd) {
+            self.div(gcd);
+        }
+    }
+
+    pub fn is_a_minus_b(&self) -> Option<(Id, Id)> {
+        if self.coeffs.len() != 2 {
+            return None;
+        }
+        let (id1, coeff1) = self.coeffs.first_key_value()?;
+        let (id2, coeff2) = self.coeffs.last_key_value()?;
+        if (*coeff1 == 1 && *coeff2 == -1) || (*coeff1 == -1 && *coeff2 == 1) {
+            Some((*id1, *id2))
+        } else {
+            None
+        }
+    }
+
+    pub fn canon_by_pivot(&mut self, pivot: usize, row: &Multiset) {
+        let coeff = self.coeff(pivot);
+        let pivot_coeff = row.coeff(pivot);
+        let factor = if pivot_coeff > 0 {
+            div_floor(coeff, pivot_coeff)
+        } else {
+            div_ceil(coeff, pivot_coeff)
+        };
+        self.coeff_sub(1, row, factor);
     }
 }
 
@@ -134,6 +161,13 @@ impl Display for Multiset {
 #[derive(Debug, Default)]
 pub struct MultisetSolver {
     rows_by_pivot: BTreeMap<usize, Multiset>,
+    pending_base_unions: Vec<(Id, Id)>,
+}
+
+impl MultisetSolver {
+    pub fn pending(&mut self) -> &mut Vec<(Id, Id)> {
+        &mut self.pending_base_unions
+    }
 }
 
 impl Display for MultisetSolver {
@@ -150,14 +184,7 @@ impl GeneralUnionFind for MultisetSolver {
 
     fn canon(&mut self, mut value: Multiset) -> Multiset {
         for (pivot, row) in &self.rows_by_pivot {
-            let coeff = value.coeff(*pivot);
-            let pivot_coeff = row.coeff(*pivot);
-            let factor = if pivot_coeff > 0 {
-                div_floor(coeff, pivot_coeff)
-            } else {
-                div_ceil(coeff, pivot_coeff)
-            };
-            value.coeff_sub(1, row, factor);
+            value.canon_by_pivot(*pivot, row);
         }
         value
     }
@@ -167,11 +194,93 @@ impl GeneralUnionFind for MultisetSolver {
         eq.coeff_sub(1, &b, 1);
         eq = self.canon(eq);
         if let Some((idx, coeff)) = eq.coeffs.iter().next() {
+            let idx = *idx;
             assert_ne!(*coeff, 0);
-            self.rows_by_pivot.insert(*idx, {
-                eq.normalize();
-                eq
-            });
+            eq.normalize();
+            if let Some((id1, id2)) = eq.is_a_minus_b() {
+                self.pending_base_unions.push((id1, id2));
+            }
+            for (_, row) in self.rows_by_pivot.iter_mut() {
+                row.canon_by_pivot(idx, &eq);
+                if let Some((id1, id2)) = row.is_a_minus_b() {
+                    self.pending_base_unions.push((id1, id2));
+                }
+            }
+            self.rows_by_pivot.insert(idx, eq);
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Value {
+    Base(Id),
+    Multiset(Multiset),
+}
+
+#[derive(Debug, Default)]
+pub struct CombinedUnionFind {
+    base: UnionFind,
+    multiset: MultisetSolver,
+    count: Id,
+}
+
+impl CombinedUnionFind {
+    pub fn makeset(&mut self) -> usize {
+        let old = self.count;
+        self.count += 1;
+        old
+    }
+
+    pub fn lift_multiset(base: Id) -> Multiset {
+        Multiset::new([(1, base)])
+    }
+
+    pub fn basify(&mut self, value: Value) -> Id {
+        match &value {
+            Value::Base(id) => *id,
+            Value::Multiset(multiset) => {
+                if multiset.coeffs.len() == 1
+                    && let Some((id, 1)) = multiset.coeffs.first_key_value()
+                {
+                    *id
+                } else {
+                    let id = self.makeset();
+                    self.solve(Value::Base(id), value);
+                    id
+                }
+            }
+        }
+    }
+}
+
+impl GeneralUnionFind for CombinedUnionFind {
+    type Value = Value;
+
+    fn canon(&mut self, value: Value) -> Value {
+        match value {
+            Value::Base(id) => Value::Base(self.base.canon(id)),
+            Value::Multiset(multiset) => Value::Multiset(self.multiset.canon(multiset)),
+        }
+    }
+
+    fn solve(&mut self, a: Value, b: Value) {
+        match (a, b) {
+            (Value::Base(id1), Value::Base(id2)) => {
+                self.base.solve(id1, id2);
+                self.multiset
+                    .solve(Self::lift_multiset(id1), Self::lift_multiset(id2));
+            }
+            (Value::Base(id), Value::Multiset(multiset))
+            | (Value::Multiset(multiset), Value::Base(id)) => {
+                self.multiset.solve(Self::lift_multiset(id), multiset);
+            }
+            (Value::Multiset(multiset1), Value::Multiset(multiset2)) => {
+                self.multiset.solve(multiset1, multiset2);
+            }
+        }
+        let base_pending = take(self.multiset.pending());
+        for (a, b) in base_pending {
+            self.solve(Value::Base(a), Value::Base(b))
         }
     }
 }
@@ -288,5 +397,20 @@ mod tests {
         let eq5 = Multiset::new([(3, 0)]);
         let eq6 = solver.canon(eq5);
         assert_eq!(eq6, Multiset::new([(1, 0), (3, 1)]));
+    }
+
+    #[test]
+    fn combined1() {
+        let mut solver = CombinedUnionFind::default();
+        let eq1 = Multiset::new([(1, 1), (1, 2)]);
+        let eq2 = Multiset::new([(1, 3), (1, 4)]);
+        solver.solve(Value::Multiset(eq1), Value::Multiset(eq2));
+        assert_ne!(solver.canon(Value::Base(1)), solver.canon(Value::Base(3)));
+        solver.solve(Value::Base(2), Value::Base(4));
+        assert_eq!(
+            solver.canon(Value::Multiset(Multiset::new([(1, 1)]))),
+            solver.canon(Value::Multiset(Multiset::new([(1, 3)])))
+        );
+        assert_eq!(solver.canon(Value::Base(1)), solver.canon(Value::Base(3)));
     }
 }
